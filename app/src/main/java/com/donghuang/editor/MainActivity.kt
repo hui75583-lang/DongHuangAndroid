@@ -177,8 +177,8 @@ private fun StartupSplash(onFinished: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Image(
-                painter = painterResource(com.donghuang.editor.R.drawable.brand_mark),
-                contentDescription = "双人白线头像，剪刀、场记板、胶卷和播放符号",
+                painter = painterResource(com.donghuang.editor.R.drawable.splash_line_art),
+                contentDescription = "黑底白线双人头像",
                 modifier = Modifier
                     .size(150.dp)
                     .graphicsLayer {
