@@ -57,12 +57,12 @@ class AudioTrackInspector(private val context: Context) {
             val meanDb = if (level <= 0.0) Float.NEGATIVE_INFINITY else (20.0 * log10(level)).toFloat()
             val gainDb = when {
                 meanDb < -55f -> 0f
-                meanDb < -42f -> (-30f - meanDb).coerceIn(0f, 24f)
+                meanDb <= -42f -> (-30f - meanDb).coerceIn(0f, 24f)
                 else -> 0f
             }
             val message = when {
                 meanDb < -55f -> "音轨几乎静音（${formatDb(meanDb)}），请换一个有声音的视频"
-                meanDb < -42f -> "音量偏小（${formatDb(meanDb)}），将自动增益 ${gainDb.toInt()} dB"
+                meanDb <= -42f -> "音量偏小（${formatDb(meanDb)}），将自动增益 ${gainDb.toInt()} dB"
                 else -> "音轨正常（${selected.channels}ch · ${selected.sampleRate}Hz · ${formatDb(meanDb)}）"
             }
             return AudioTrackInfo(
