@@ -51,10 +51,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -175,17 +174,16 @@ private fun StartupSplash(onFinished: () -> Unit) {
             modifier = Modifier.padding(bottom = 30.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Canvas(
+            Image(
+                painter = painterResource(com.donghuang.editor.R.drawable.brand_mark),
+                contentDescription = "双人白线头像，剪刀、场记板、胶卷和播放符号",
                 modifier = Modifier
-                    .size(width = 210.dp, height = 150.dp)
-                    .padding(bottom = 14.dp)
+                    .size(150.dp)
                     .graphicsLayer {
                         alpha = avatarAlpha.value * wholeAlpha.value
                         translationY = avatarOffset.value * density
                     }
-            ) {
-                drawPlaceholderPair()
-            }
+            )
 
             Row(
                 modifier = Modifier.graphicsLayer {
@@ -243,60 +241,6 @@ private fun StartupSplash(onFinished: () -> Unit) {
             )
         }
     }
-}
-
-private fun DrawScope.drawPlaceholderPair() {
-    val scale = size.width / 210f
-    drawCircle(
-        color = goldColor.copy(alpha = 0.18f),
-        radius = 68f * scale,
-        center = center
-    )
-    drawRoundRect(
-        color = Color(0xFF5C2745),
-        topLeft = androidx.compose.ui.geometry.Offset(46f * scale, 79f * scale),
-        size = androidx.compose.ui.geometry.Size(64f * scale, 63f * scale),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(25f * scale)
-    )
-    drawRoundRect(
-        color = Color(0xFF344E58),
-        topLeft = androidx.compose.ui.geometry.Offset(101f * scale, 75f * scale),
-        size = androidx.compose.ui.geometry.Size(65f * scale, 67f * scale),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(25f * scale)
-    )
-    drawCircle(
-        color = Color(0xFFF2C6A0),
-        radius = 25f * scale,
-        center = androidx.compose.ui.geometry.Offset(78f * scale, 56f * scale)
-    )
-    drawCircle(
-        color = Color(0xFFE9B895),
-        radius = 25f * scale,
-        center = androidx.compose.ui.geometry.Offset(133f * scale, 53f * scale)
-    )
-    drawArc(
-        color = Color(0xFF34212D),
-        startAngle = 180f,
-        sweepAngle = 180f,
-        useCenter = true,
-        topLeft = androidx.compose.ui.geometry.Offset(51f * scale, 29f * scale),
-        size = androidx.compose.ui.geometry.Size(54f * scale, 53f * scale)
-    )
-    drawArc(
-        color = Color(0xFF242B31),
-        startAngle = 180f,
-        sweepAngle = 180f,
-        useCenter = true,
-        topLeft = androidx.compose.ui.geometry.Offset(106f * scale, 26f * scale),
-        size = androidx.compose.ui.geometry.Size(54f * scale, 53f * scale)
-    )
-    drawRoundRect(
-        color = goldColor.copy(alpha = 0.9f),
-        topLeft = androidx.compose.ui.geometry.Offset(35f * scale, 16f * scale),
-        size = androidx.compose.ui.geometry.Size(140f * scale, 128f * scale),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(46f * scale),
-        style = Stroke(width = 1.5f * scale)
-    )
 }
 
 @UnstableApi
