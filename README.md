@@ -2,9 +2,13 @@
 
 Android app for previewing local videos, checking audio, recognizing Chinese speech offline, finding promising segments, and exporting clips.
 
-The first transcription run downloads the Chinese Vosk speech model and speaker model. Recognition then runs locally on the device; video/audio are not uploaded. The recognized transcript can be reviewed and corrected before segment selection. Exported clips include an SRT sidecar; subtitles are not added as narration or burned into the video.
+The first transcription run downloads the Chinese Vosk speech model and speaker model. Recognition then runs locally on the device; video/audio are not uploaded. The recognized transcript can be reviewed and corrected before segment selection. Transcript subtitles remain an SRT sidecar and are not spoken narration.
 
 The app also includes local audio inspection and silence gating, five-channel segment scoring, serialized MP4/SRT export, a dated clip library, playback, clip trimming, and saving clips into the system video library. The launcher icon is an orange cat on a cream background.
+
+The clip editor can scrub to a frame, split at the playhead, select a keep range, and export each resulting segment separately. Reframing supports adjustable zoom and horizontal/vertical focus; timed explanatory text can be suggested from the saved transcript using basic local rules (not AI-generated), then edited, and is burned into the MP4 with a companion SRT. Full-screen playback hides controls automatically and supports pinch zoom. Original clips are kept.
+
+This editor change adds no AI model download or bundled model data (0 bytes of additional model storage). The pre-existing Vosk speech and speaker models remain the only downloaded models; their storage footprint depends on the existing model archives and is not changed here.
 
 ## Build
 

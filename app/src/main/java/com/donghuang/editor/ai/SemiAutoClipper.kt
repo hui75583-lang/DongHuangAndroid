@@ -3,6 +3,7 @@ package com.donghuang.editor.ai
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Effect
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -10,6 +11,12 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.effect.Crop
+import androidx.media3.effect.OverlayEffect
+import com.donghuang.editor.editor.core.CropMode
+import com.donghuang.editor.editor.core.CommentaryOverlay
+import com.donghuang.editor.editor.core.cropBounds
+import com.donghuang.editor.editor.modules.TimedTextBitmapOverlay
 import com.donghuang.editor.util.GainAudioProcessor
 import java.io.File
 
@@ -46,6 +53,11 @@ class SemiAutoClipper(private val context: Context) {
         segment: ClipSegment,
         outputFile: File,
         gainDb: Float = 0f,
+        cropMode: CropMode = CropMode.ORIGINAL,
+        cropZoom: Float = 1.25f,
+        cropFocusX: Float = 0.5f,
+        cropFocusY: Float = 0.5f,
+        textOverlays: List<CommentaryOverlay> = emptyList(),
         onSuccess: (File) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -61,11 +73,21 @@ class SemiAutoClipper(private val context: Context) {
             .setClippingConfiguration(clippingConfig)
             .build()
 
-        val effects = if (gainDb > 0f) {
-            Effects(listOf(GainAudioProcessor(gainDb)), emptyList())
-        } else {
-            Effects(emptyList(), emptyList())
+        val videoEffects = mutableListOf<Effect>()
+        when (cropMode) {
+            CropMode.ORIGINAL -> Unit
+            CropMode.CENTER_ZOOM -> {
+                val bounds = cropBounds(cropZoom, cropFocusX, cropFocusY)
+                videoEffects.add(Crop(bounds.left, bounds.right, bounds.bottom, bounds.top))
+            }
         }
+        if (textOverlays.isNotEmpty()) {
+            videoEffects.add(OverlayEffect(listOf(TimedTextBitmapOverlay(textOverlays))))
+        }
+        val effects = Effects(
+            if (gainDb > 0f) listOf(GainAudioProcessor(gainDb)) else emptyList(),
+            videoEffects
+        )
         val editedMediaItem = EditedMediaItem.Builder(mediaItem)
             .setEffects(effects)
             .build()

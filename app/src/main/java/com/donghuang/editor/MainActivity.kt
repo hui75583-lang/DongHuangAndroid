@@ -73,6 +73,14 @@ import com.donghuang.editor.ai.SemiAutoClipper
 import com.donghuang.editor.ai.buildSrtForSegment
 import com.donghuang.editor.ai.label
 import com.donghuang.editor.ai.pickSegments
+import com.donghuang.editor.editor.core.ClipRange
+import com.donghuang.editor.editor.core.CommentaryOverlay
+import com.donghuang.editor.editor.core.CropMode
+import com.donghuang.editor.editor.core.commentaryToSrt
+import com.donghuang.editor.editor.core.mapRangeToSource
+import com.donghuang.editor.editor.core.overlaysForRange
+import com.donghuang.editor.editor.ui.ClipEditorDialog
+import com.donghuang.editor.editor.ui.FullScreenClipPlayerDialog
 import com.donghuang.editor.storage.ClipLibrary
 import com.donghuang.editor.storage.ProducedClip
 import com.donghuang.editor.util.AudioTrackInfo
@@ -262,6 +270,7 @@ fun DongHuangEditorScreen() {
     var producedClips by remember { mutableStateOf(emptyList<ProducedClip>()) }
     var clipToSave by remember { mutableStateOf<ProducedClip?>(null) }
     var clipToEdit by remember { mutableStateOf<ProducedClip?>(null) }
+    var clipToPlay by remember { mutableStateOf<ProducedClip?>(null) }
     var showTranscriptEditor by remember { mutableStateOf(false) }
     var transcriptDraft by remember { mutableStateOf("") }
 
@@ -365,7 +374,13 @@ fun DongHuangEditorScreen() {
         picked: PickedSegment,
         gainDb: Float,
         batchPrefix: String,
-        isRevision: Boolean = false
+        isRevision: Boolean = false,
+        cropMode: CropMode = CropMode.ORIGINAL,
+        cropZoom: Float = 1.25f,
+        cropFocusX: Float = 0.5f,
+        cropFocusY: Float = 0.5f,
+        commentary: List<CommentaryOverlay> = emptyList(),
+        saveCommentary: Boolean = false
     ): ProducedClip {
         val outputDirectory = withContext(Dispatchers.IO) {
             if (!library.directory.exists() && !library.directory.mkdirs()) {
@@ -377,19 +392,28 @@ fun DongHuangEditorScreen() {
         val base = "${batchPrefix}_${safeName}_${picked.fingerprint.take(6)}"
         val videoFile = File(outputDirectory, "$base.mp4")
         val subtitleFile = File(outputDirectory, "$base.srt")
+        val commentaryFile = File(outputDirectory, "$base.commentary.srt")
         try {
             exportSingleClipSuspend(
                 clipper = clipper,
                 sourceVideoUri = sourceUri,
                 segment = picked.toClipSegment(),
                 outputFile = videoFile,
-                gainDb = gainDb
+                gainDb = gainDb,
+                cropMode = cropMode,
+                cropZoom = cropZoom,
+                cropFocusX = cropFocusX,
+                cropFocusY = cropFocusY,
+                textOverlays = commentary
             )
             withContext(Dispatchers.IO) {
                 if (!videoFile.isFile || videoFile.length() == 0L) {
                     throw IllegalStateException("视频导出完成回调后没有有效 MP4 文件")
                 }
                 subtitleFile.writeText(buildSrtForSegment(picked), Charsets.UTF_8)
+                if (saveCommentary) {
+                    commentaryFile.writeText(commentaryToSrt(commentary), Charsets.UTF_8)
+                }
                 library.saveRecord(
                     videoFile,
                     subtitleFile,
@@ -397,7 +421,12 @@ fun DongHuangEditorScreen() {
                     picked.durationMs,
                     sourceUri,
                     gainDb,
-                    isRevision
+                    isRevision,
+                    commentaryFile.takeIf { saveCommentary },
+                    cropMode,
+                    cropZoom,
+                    cropFocusX,
+                    cropFocusY
                 )
             }
             return ProducedClip(
@@ -411,10 +440,17 @@ fun DongHuangEditorScreen() {
                 sourceUri = sourceUri.toString(),
                 gainDb = gainDb,
                 createdAt = System.currentTimeMillis(),
-                isRevision = isRevision
+                isRevision = isRevision,
+                commentaryFile = commentaryFile.takeIf { saveCommentary },
+                cropMode = cropMode,
+                cropZoom = cropZoom,
+                cropFocusX = cropFocusX,
+                cropFocusY = cropFocusY
             )
         } catch (exception: Exception) {
-            withContext(Dispatchers.IO) { library.removePartial(videoFile, subtitleFile) }
+            withContext(Dispatchers.IO) {
+                library.removePartial(videoFile, subtitleFile, commentaryFile)
+            }
             throw exception
         }
     }
@@ -484,10 +520,22 @@ fun DongHuangEditorScreen() {
         }
     }
 
-    fun exportEditedClip(clip: ProducedClip, startMs: Long, endMs: Long) {
+    fun exportEditedClip(
+        clip: ProducedClip,
+        ranges: List<ClipRange>,
+        cropMode: CropMode,
+        cropZoom: Float,
+        cropFocusX: Float,
+        cropFocusY: Float,
+        commentary: List<CommentaryOverlay>
+    ) {
         if (isRunning) return
-        if (startMs < 0 || endMs > clip.durationMs || endMs - startMs < 1_000L) {
-            operationError = "请保留至少 1 秒的片段"
+        if (ranges.isEmpty() || ranges.any {
+                it.endMs - it.startMs < 1_000L ||
+                    mapRangeToSource(it, clip.startMs, clip.endMs, clip.durationMs) == null
+            }
+        ) {
+            operationError = "每段需保留至少 1 秒，且不能超出原片段范围"
             return
         }
         isRunning = true
@@ -495,36 +543,56 @@ fun DongHuangEditorScreen() {
         clipToEdit = null
         scope.launch {
             try {
-                val sourceUri = Uri.fromFile(clip.videoFile)
+                val sourceUri = Uri.parse(clip.sourceUri)
                 val sourceCues = withContext(Dispatchers.IO) {
-                    parseSubtitle(clip.subtitleFile.readText(Charsets.UTF_8))
+                    parseSubtitle(clip.subtitleFile.readText(Charsets.UTF_8)).map { cue ->
+                        cue.copy(
+                            startMs = cue.startMs + clip.startMs,
+                            endMs = cue.endMs + clip.startMs
+                        )
+                    }
                 }
-                val picked = PickedSegment(
-                    startMs = startMs,
-                    endMs = endMs,
-                    durationMs = endMs - startMs,
-                    primaryChannel = com.donghuang.editor.ai.SegmentChannel.entries
-                        .firstOrNull { it.label == clip.tag }
-                        ?: com.donghuang.editor.ai.SegmentChannel.STORY,
-                    allChannels = emptyList(),
-                    score = 0f,
-                    speakerCount = 0,
-                    hookLine = clip.title,
-                    title = "${clip.title}（调整版）",
-                    fingerprint = "${System.currentTimeMillis()}",
-                    sourceCues = sourceCues
-                )
-                progressText = "正在导出调整版：${clip.title}"
-                val newClip = exportOne(
-                    sourceUri,
-                    picked,
-                    0f,
-                    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()),
-                    isRevision = true
-                )
-                producedClips = listOf(newClip) + producedClips
+                val batchPrefix = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                for ((index, range) in ranges.withIndex()) {
+                    val sourceRange = mapRangeToSource(
+                        range,
+                        clip.startMs,
+                        clip.endMs,
+                        clip.durationMs
+                    ) ?: throw IllegalArgumentException("选取范围超出原片段边界")
+                    val picked = PickedSegment(
+                        startMs = sourceRange.startMs,
+                        endMs = sourceRange.endMs,
+                        durationMs = range.endMs - range.startMs,
+                        primaryChannel = com.donghuang.editor.ai.SegmentChannel.entries
+                            .firstOrNull { it.label == clip.tag }
+                            ?: com.donghuang.editor.ai.SegmentChannel.STORY,
+                        allChannels = emptyList(),
+                        score = 0f,
+                        speakerCount = 0,
+                        hookLine = clip.title,
+                        title = "${clip.title}（调整版${index + 1}）",
+                        fingerprint = "${System.currentTimeMillis()}_${range.startMs}_${range.endMs}",
+                        sourceCues = sourceCues
+                    )
+                    progressText = "正在导出调整版 ${index + 1}/${ranges.size}：${clip.title}"
+                    val newClip = exportOne(
+                        sourceUri = sourceUri,
+                        picked = picked,
+                        gainDb = clip.gainDb,
+                        batchPrefix = batchPrefix,
+                        isRevision = true,
+                        cropMode = cropMode,
+                        cropZoom = cropZoom,
+                        cropFocusX = cropFocusX,
+                        cropFocusY = cropFocusY,
+                        commentary = overlaysForRange(commentary, range),
+                        saveCommentary = true
+                    )
+                    producedClips = listOf(newClip) + producedClips
+                }
                 clipToEdit = null
-                Toast.makeText(context, "调整版已保存，原片段保留", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "调整版已保存 ${ranges.size} 段，原片段保留", Toast.LENGTH_SHORT).show()
             } catch (exception: Exception) {
                 operationError = exception.message ?: "重剪失败"
             } finally {
@@ -680,6 +748,7 @@ fun DongHuangEditorScreen() {
                                 exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(clip.videoFile)))
                                 exoPlayer.prepare()
                                 exoPlayer.play()
+                                clipToPlay = clip
                             },
                             onRecut = { clipToEdit = clip },
                             onSave = { saveToGallery(clip) }
@@ -728,10 +797,27 @@ fun DongHuangEditorScreen() {
         }
     }
     clipToEdit?.let { clip ->
-        ClipTrimDialog(
+        ClipEditorDialog(
             clip = clip,
             onDismiss = { clipToEdit = null },
-            onExport = { startMs, endMs -> exportEditedClip(clip, startMs, endMs) }
+            onExport = { ranges, cropMode, cropZoom, cropFocusX, cropFocusY, overlays ->
+                exportEditedClip(
+                    clip,
+                    ranges,
+                    cropMode,
+                    cropZoom,
+                    cropFocusX,
+                    cropFocusY,
+                    overlays
+                )
+            }
+        )
+    }
+    clipToPlay?.let { clip ->
+        FullScreenClipPlayerDialog(
+            clip = clip,
+            player = exoPlayer,
+            onDismiss = { clipToPlay = null }
         )
     }
     if (showTranscriptEditor) {
@@ -977,13 +1063,23 @@ private suspend fun exportSingleClipSuspend(
     sourceVideoUri: Uri,
     segment: com.donghuang.editor.ai.ClipSegment,
     outputFile: File,
-    gainDb: Float
+    gainDb: Float,
+    cropMode: CropMode = CropMode.ORIGINAL,
+    cropZoom: Float = 1.25f,
+    cropFocusX: Float = 0.5f,
+    cropFocusY: Float = 0.5f,
+    textOverlays: List<CommentaryOverlay> = emptyList()
 ) = suspendCancellableCoroutine<Unit> { continuation ->
     clipper.exportSingleClip(
         sourceVideoUri = sourceVideoUri,
         segment = segment,
         outputFile = outputFile,
         gainDb = gainDb,
+        cropMode = cropMode,
+        cropZoom = cropZoom,
+        cropFocusX = cropFocusX,
+        cropFocusY = cropFocusY,
+        textOverlays = textOverlays,
         onSuccess = { if (continuation.isActive) continuation.resume(Unit) },
         onError = { message ->
             if (continuation.isActive) {
@@ -993,7 +1089,7 @@ private suspend fun exportSingleClipSuspend(
     )
 }
 
-private fun parseSubtitle(rawText: String): List<Cue> {
+internal fun parseSubtitle(rawText: String): List<Cue> {
     val result = mutableListOf<Cue>()
     val normalized = rawText
         .removePrefix("\uFEFF")
@@ -1072,7 +1168,7 @@ private fun isToday(timestamp: Long): Boolean {
     return formatter.format(Date(timestamp)) == formatter.format(Date())
 }
 
-private fun formatDuration(milliseconds: Long): String {
+internal fun formatDuration(milliseconds: Long): String {
     val seconds = (milliseconds / 1_000).coerceAtLeast(0)
     return "%02d:%02d".format(seconds / 60, seconds % 60)
 }

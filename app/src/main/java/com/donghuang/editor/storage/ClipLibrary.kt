@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.donghuang.editor.editor.core.CropMode
 import org.json.JSONObject
 import java.io.File
 
@@ -20,7 +21,12 @@ data class ProducedClip(
     val sourceUri: String,
     val gainDb: Float,
     val createdAt: Long,
-    val isRevision: Boolean = false
+    val isRevision: Boolean = false,
+    val commentaryFile: File? = null,
+    val cropMode: CropMode = CropMode.ORIGINAL,
+    val cropZoom: Float = 1.25f,
+    val cropFocusX: Float = 0.5f,
+    val cropFocusY: Float = 0.5f
 )
 
 class ClipLibrary(context: Context) {
@@ -43,7 +49,12 @@ class ClipLibrary(context: Context) {
         durationMs: Long,
         sourceUri: Uri,
         gainDb: Float,
-        isRevision: Boolean = false
+        isRevision: Boolean = false,
+        commentaryFile: File? = null,
+        cropMode: CropMode = CropMode.ORIGINAL,
+        cropZoom: Float = 1.25f,
+        cropFocusX: Float = 0.5f,
+        cropFocusY: Float = 0.5f
     ) {
         val metadata = JSONObject().apply {
             put("video", videoFile.name)
@@ -57,13 +68,23 @@ class ClipLibrary(context: Context) {
             put("gainDb", gainDb.toDouble())
             put("createdAt", System.currentTimeMillis())
             put("isRevision", isRevision)
+            commentaryFile?.takeIf { it.isFile }?.let { put("commentary", it.name) }
+            put("cropMode", cropMode.name)
+            put("cropZoom", cropZoom.toDouble())
+            put("cropFocusX", cropFocusX.toDouble())
+            put("cropFocusY", cropFocusY.toDouble())
         }
         File(directory, "${videoFile.nameWithoutExtension}.json").writeText(metadata.toString(2))
     }
 
-    fun removePartial(videoFile: File, subtitleFile: File) {
+    fun removePartial(
+        videoFile: File,
+        subtitleFile: File,
+        commentaryFile: File? = null
+    ) {
         videoFile.delete()
         subtitleFile.delete()
+        commentaryFile?.delete()
         File(directory, "${videoFile.nameWithoutExtension}.json").delete()
     }
 
@@ -115,7 +136,16 @@ class ClipLibrary(context: Context) {
             sourceUri = metadata.getString("sourceUri"),
             gainDb = metadata.optDouble("gainDb", 0.0).toFloat(),
             createdAt = metadata.getLong("createdAt"),
-            isRevision = metadata.optBoolean("isRevision", false)
+            isRevision = metadata.optBoolean("isRevision", false),
+            commentaryFile = metadata.optString("commentary")
+                .takeIf(String::isNotBlank)
+                ?.let { File(directory, it) },
+            cropMode = CropMode.entries.firstOrNull {
+                it.name == metadata.optString("cropMode")
+            } ?: CropMode.ORIGINAL,
+            cropZoom = metadata.optDouble("cropZoom", 1.25).toFloat().coerceIn(1f, 2f),
+            cropFocusX = metadata.optDouble("cropFocusX", 0.5).toFloat().coerceIn(0f, 1f),
+            cropFocusY = metadata.optDouble("cropFocusY", 0.5).toFloat().coerceIn(0f, 1f)
         )
     } catch (exception: Exception) {
         throw IllegalStateException("读取成品信息失败：${metadataFile.name}", exception)
