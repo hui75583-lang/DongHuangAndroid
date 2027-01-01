@@ -19,7 +19,8 @@ data class ProducedClip(
     val durationMs: Long,
     val sourceUri: String,
     val gainDb: Float,
-    val createdAt: Long
+    val createdAt: Long,
+    val isRevision: Boolean = false
 )
 
 class ClipLibrary(context: Context) {
@@ -41,7 +42,8 @@ class ClipLibrary(context: Context) {
         segment: com.donghuang.editor.ai.ClipSegment,
         durationMs: Long,
         sourceUri: Uri,
-        gainDb: Float
+        gainDb: Float,
+        isRevision: Boolean = false
     ) {
         val metadata = JSONObject().apply {
             put("video", videoFile.name)
@@ -54,6 +56,7 @@ class ClipLibrary(context: Context) {
             put("sourceUri", sourceUri.toString())
             put("gainDb", gainDb.toDouble())
             put("createdAt", System.currentTimeMillis())
+            put("isRevision", isRevision)
         }
         File(directory, "${videoFile.nameWithoutExtension}.json").writeText(metadata.toString(2))
     }
@@ -111,7 +114,8 @@ class ClipLibrary(context: Context) {
             durationMs = metadata.getLong("durationMs"),
             sourceUri = metadata.getString("sourceUri"),
             gainDb = metadata.optDouble("gainDb", 0.0).toFloat(),
-            createdAt = metadata.getLong("createdAt")
+            createdAt = metadata.getLong("createdAt"),
+            isRevision = metadata.optBoolean("isRevision", false)
         )
     } catch (exception: Exception) {
         throw IllegalStateException("读取成品信息失败：${metadataFile.name}", exception)

@@ -32,9 +32,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -257,6 +259,7 @@ fun DongHuangEditorScreen() {
     var operationError by remember { mutableStateOf<String?>(null) }
     var producedClips by remember { mutableStateOf(emptyList<ProducedClip>()) }
     var clipToSave by remember { mutableStateOf<ProducedClip?>(null) }
+    var clipToEdit by remember { mutableStateOf<ProducedClip?>(null) }
 
     fun refreshLibrary() {
         try {
@@ -370,7 +373,7 @@ fun DongHuangEditorScreen() {
         }
     }
 
-    val todayClips = producedClips.count { isToday(it.createdAt) }
+    val todayClips = producedClips.count { isToday(it.createdAt) && !it.isRevision }
     val remainingToday = (DAILY_CLIP_TARGET - todayClips).coerceAtLeast(0)
     val hasValidAudio = audioInfo?.accepted == true
     val readyToStart = selectedVideoUri != null && hasValidAudio &&
@@ -388,7 +391,8 @@ fun DongHuangEditorScreen() {
         sourceUri: Uri,
         picked: PickedSegment,
         gainDb: Float,
-        batchPrefix: String
+        batchPrefix: String,
+        isRevision: Boolean = false
     ): ProducedClip {
         val outputDirectory = withContext(Dispatchers.IO) {
             if (!library.directory.exists() && !library.directory.mkdirs()) {
@@ -419,7 +423,8 @@ fun DongHuangEditorScreen() {
                     picked.toClipSegment(),
                     picked.durationMs,
                     sourceUri,
-                    gainDb
+                    gainDb,
+                    isRevision
                 )
             }
             return ProducedClip(
@@ -432,7 +437,8 @@ fun DongHuangEditorScreen() {
                 durationMs = picked.durationMs,
                 sourceUri = sourceUri.toString(),
                 gainDb = gainDb,
-                createdAt = System.currentTimeMillis()
+                createdAt = System.currentTimeMillis(),
+                isRevision = isRevision
             )
         } catch (exception: Exception) {
             withContext(Dispatchers.IO) { library.removePartial(videoFile, subtitleFile) }
@@ -475,17 +481,25 @@ fun DongHuangEditorScreen() {
         }
     }
 
-    fun recut(clip: ProducedClip) {
+    fun exportEditedClip(clip: ProducedClip, startMs: Long, endMs: Long) {
         if (isRunning) return
+        if (startMs < 0 || endMs > clip.durationMs || endMs - startMs < 1_000L) {
+            operationError = "请保留至少 1 秒的片段"
+            return
+        }
         isRunning = true
         operationError = null
+        clipToEdit = null
         scope.launch {
             try {
-                val sourceUri = Uri.parse(clip.sourceUri)
+                val sourceUri = Uri.fromFile(clip.videoFile)
+                val sourceCues = withContext(Dispatchers.IO) {
+                    parseSubtitle(clip.subtitleFile.readText(Charsets.UTF_8))
+                }
                 val picked = PickedSegment(
-                    startMs = clip.startMs,
-                    endMs = clip.endMs,
-                    durationMs = clip.durationMs,
+                    startMs = startMs,
+                    endMs = endMs,
+                    durationMs = endMs - startMs,
                     primaryChannel = com.donghuang.editor.ai.SegmentChannel.entries
                         .firstOrNull { it.label == clip.tag }
                         ?: com.donghuang.editor.ai.SegmentChannel.STORY,
@@ -493,24 +507,21 @@ fun DongHuangEditorScreen() {
                     score = 0f,
                     speakerCount = 0,
                     hookLine = clip.title,
-                    title = clip.title,
+                    title = "${clip.title}（调整版）",
                     fingerprint = "${System.currentTimeMillis()}",
-                    sourceCues = emptyList()
+                    sourceCues = sourceCues
                 )
-                progressText = "正在重剪：${clip.title}"
+                progressText = "正在导出调整版：${clip.title}"
                 val newClip = exportOne(
                     sourceUri,
                     picked,
-                    clip.gainDb,
-                    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    0f,
+                    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()),
+                    isRevision = true
                 )
-                withContext(Dispatchers.IO) {
-                    clip.subtitleFile.inputStream().use { input ->
-                        newClip.subtitleFile.outputStream().use { output -> input.copyTo(output) }
-                    }
-                }
                 producedClips = listOf(newClip) + producedClips
-                Toast.makeText(context, "重剪完成", Toast.LENGTH_SHORT).show()
+                clipToEdit = null
+                Toast.makeText(context, "调整版已保存，原片段保留", Toast.LENGTH_SHORT).show()
             } catch (exception: Exception) {
                 operationError = exception.message ?: "重剪失败"
             } finally {
@@ -646,13 +657,21 @@ fun DongHuangEditorScreen() {
                                 exoPlayer.prepare()
                                 exoPlayer.play()
                             },
-                            onRecut = { recut(clip) },
+                            onRecut = { clipToEdit = clip },
                             onSave = { saveToGallery(clip) }
                         )
                     }
                 }
+
             }
         }
+    }
+    clipToEdit?.let { clip ->
+        ClipTrimDialog(
+            clip = clip,
+            onDismiss = { clipToEdit = null },
+            onExport = { startMs, endMs -> exportEditedClip(clip, startMs, endMs) }
+        )
     }
 }
 
@@ -757,7 +776,7 @@ private fun ClipCard(
                     Text("▶ 播放", color = goldColor, fontSize = 12.sp)
                 }
                 OutlinedButton(onClick = onRecut, enabled = !isBusy, modifier = Modifier.weight(1f)) {
-                    Text("♻ 重剪", color = goldColor, fontSize = 12.sp)
+                    Text("✂ 调整", color = goldColor, fontSize = 12.sp)
                 }
                 OutlinedButton(onClick = onSave, enabled = !isBusy, modifier = Modifier.weight(1f)) {
                     Text("💾 存相册", color = goldColor, fontSize = 12.sp)
@@ -765,6 +784,86 @@ private fun ClipCard(
             }
         }
     }
+}
+
+@Composable
+private fun ClipTrimDialog(
+    clip: ProducedClip,
+    onDismiss: () -> Unit,
+    onExport: (Long, Long) -> Unit
+) {
+    val context = LocalContext.current
+    val durationSeconds = (clip.durationMs / 1_000f).coerceAtLeast(1f)
+    var selectedRange by remember(clip.videoFile.absolutePath) {
+        mutableStateOf(0f..durationSeconds)
+    }
+    val previewPlayer = remember(clip.videoFile.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(clip.videoFile)))
+            prepare()
+        }
+    }
+
+    DisposableEffect(previewPlayer) {
+        onDispose { previewPlayer.release() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = cardColor,
+        title = { Text("调整成片", color = goldColor, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                AndroidView(
+                    factory = { viewContext ->
+                        PlayerView(viewContext).apply {
+                            player = previewPlayer
+                            useController = true
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    "拖动两端调整保留范围，原成片不会被覆盖",
+                    color = Color(0xFFB5A992),
+                    fontSize = 13.sp
+                )
+                RangeSlider(
+                    value = selectedRange,
+                    onValueChange = { selectedRange = it },
+                    valueRange = 0f..durationSeconds,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "${formatDuration((selectedRange.start * 1_000).toLong())} – " +
+                        formatDuration((selectedRange.endInclusive * 1_000).toLong()),
+                    color = goldColor,
+                    fontSize = 13.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onExport(
+                        (selectedRange.start * 1_000).toLong(),
+                        (selectedRange.endInclusive * 1_000).toLong()
+                    )
+                },
+                enabled = selectedRange.endInclusive - selectedRange.start >= 1f
+            ) {
+                Text("导出调整版")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) {
+                Text("取消", color = goldColor)
+            }
+        }
+    )
 }
 
 @UnstableApi
