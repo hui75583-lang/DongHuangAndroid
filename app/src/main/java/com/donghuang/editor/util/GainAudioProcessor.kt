@@ -20,12 +20,12 @@ class GainAudioProcessor(gainDb: Float) : BaseAudioProcessor() {
         }
     }
 
-    override fun onQueueInput(inputBuffer: ByteBuffer) {
+    override fun queueInput(inputBuffer: ByteBuffer) {
         val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
         when (encoding) {
             C.ENCODING_PCM_FLOAT -> {
                 while (inputBuffer.remaining() >= Float.SIZE_BYTES) {
-                    output.putFloat((inputBuffer.float * multiplier).coerceIn(-1f, 1f))
+                    output.putFloat((inputBuffer.order(ByteOrder.nativeOrder()).float * multiplier).coerceIn(-1f, 1f))
                 }
             }
             C.ENCODING_PCM_16BIT -> {

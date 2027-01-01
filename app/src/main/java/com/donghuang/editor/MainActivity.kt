@@ -63,6 +63,7 @@ import com.donghuang.editor.ai.Cue
 import com.donghuang.editor.ai.PickedSegment
 import com.donghuang.editor.ai.SemiAutoClipper
 import com.donghuang.editor.ai.buildSrtForSegment
+import com.donghuang.editor.ai.label
 import com.donghuang.editor.ai.pickSegments
 import com.donghuang.editor.storage.ClipLibrary
 import com.donghuang.editor.storage.ProducedClip
@@ -105,7 +106,7 @@ fun DongHuangEditorScreen() {
     val clipper = remember { SemiAutoClipper(context.applicationContext) }
     val inspector = remember { AudioTrackInspector(context.applicationContext) }
     val library = remember { ClipLibrary(context.applicationContext) }
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val exoPlayer = remember { ExoPlayer.Builder(context).build() }
 
     var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var selectedVideoName by remember { mutableStateOf("") }
@@ -186,8 +187,8 @@ fun DongHuangEditorScreen() {
             } catch (_: SecurityException) {
                 operationError = "视频访问授权无法保留，重启应用后可能需要重新选择"
             }
-            player.setMediaItem(MediaItem.fromUri(uri))
-            player.prepare()
+            exoPlayer.setMediaItem(MediaItem.fromUri(uri))
+            exoPlayer.prepare()
             scope.launch {
                 val result = withContext(Dispatchers.IO) { inspector.inspect(uri) }
                 audioInfo = result
@@ -379,8 +380,8 @@ fun DongHuangEditorScreen() {
         }
     }
 
-    DisposableEffect(player) {
-        onDispose { player.release() }
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer.release() }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = backgroundColor) {
@@ -405,7 +406,7 @@ fun DongHuangEditorScreen() {
                     AndroidView(
                         factory = { viewContext ->
                             PlayerView(viewContext).apply {
-                                player = player
+                                player = exoPlayer
                                 useController = true
                             }
                         },
@@ -500,9 +501,9 @@ fun DongHuangEditorScreen() {
                             clip = clip,
                             isBusy = isRunning,
                             onPlay = {
-                                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(clip.videoFile)))
-                                player.prepare()
-                                player.play()
+                                exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(clip.videoFile)))
+                                exoPlayer.prepare()
+                                exoPlayer.play()
                             },
                             onRecut = { recut(clip) },
                             onSave = { saveToGallery(clip) }
