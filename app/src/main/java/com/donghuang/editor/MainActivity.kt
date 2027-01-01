@@ -544,110 +544,126 @@ fun DongHuangEditorScreen() {
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Black
             )
-            Text(text = "本地自动选片", color = Color(0xFFB5A992), fontSize = 14.sp)
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp)
-                    .background(Color.Black, RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (selectedVideoUri != null) {
-                    AndroidView(
-                        factory = { viewContext ->
-                            PlayerView(viewContext).apply {
-                                player = exoPlayer
-                                useController = true
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text("先选择长视频", color = Color(0xFF8D8981))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { videoPicker.launch(arrayOf("video/*")) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("选择视频", color = goldColor)
-                }
-                OutlinedButton(
-                    onClick = { subtitlePicker.launch(arrayOf("application/x-subrip", "text/*", "*/*")) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("选择 SRT 字幕", color = goldColor)
-                }
-            }
-
-            if (selectedVideoName.isNotBlank()) {
-                Text("视频：$selectedVideoName", color = Color.LightGray, fontSize = 12.sp)
-            }
-            if (subtitleName.isNotBlank()) {
-                Text("字幕：$subtitleName（${cues.size} 条）", color = Color.LightGray, fontSize = 12.sp)
-            }
+            Text(
+                text = "本地视频选片 · 音轨自动检查",
+                color = Color(0xFFB5A992),
+                fontSize = 14.sp
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
-            AudioHealthCard(audioInfo, isCheckingAudio, selectedVideoUri != null)
-            operationError?.let {
-                Text(text = it, color = Color(0xFFFF8B80), fontSize = 13.sp)
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = ::startExport,
-                enabled = readyToStart,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (readyToStart) Color(0xFF228B57) else disabledColor,
-                    disabledContainerColor = disabledColor,
-                    contentColor = Color.White,
-                    disabledContentColor = Color(0xFFB5B2AC)
-                )
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(mainButtonText, fontWeight = FontWeight.Bold)
-            }
-            if (isRunning) {
-                Spacer(modifier = Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = goldColor,
-                    trackColor = disabledColor
-                )
-                Text(progressText, color = goldColor, fontSize = 12.sp)
-            }
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .background(Color.Black, RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selectedVideoUri != null) {
+                            AndroidView(
+                                factory = { viewContext ->
+                                    PlayerView(viewContext).apply {
+                                        player = exoPlayer
+                                        useController = true
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text("选择本地录屏开始", color = Color(0xFF8D8981))
+                        }
+                    }
+                }
 
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("成品箱", color = goldColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("今日 $todayClips/$DAILY_CLIP_TARGET", color = Color(0xFFB5A992), fontSize = 13.sp)
-            }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { videoPicker.launch(arrayOf("video/*")) },
+                            modifier = Modifier.weight(1f),
+                            enabled = !isRunning
+                        ) {
+                            Text("① 选择本地视频", color = goldColor)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                subtitlePicker.launch(arrayOf("application/x-subrip", "text/*", "*/*"))
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !isRunning
+                        ) {
+                            Text("② 选择对应 SRT", color = goldColor)
+                        }
+                    }
+                }
 
-            if (producedClips.isEmpty()) {
-                Text(
-                    "完成的视频和同名 SRT 字幕会保存在这里",
-                    color = Color(0xFF8D8981),
-                    modifier = Modifier.padding(vertical = 14.dp)
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                if (selectedVideoName.isNotBlank() || subtitleName.isNotBlank()) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = cardColor),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                if (selectedVideoName.isNotBlank()) {
+                                    Text(
+                                        "视频 · $selectedVideoName",
+                                        color = Color(0xFFE7E2D8),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                if (subtitleName.isNotBlank()) {
+                                    Text(
+                                        "字幕 · $subtitleName（${cues.size} 条）",
+                                        color = Color(0xFFE7E2D8),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    AudioHealthCard(audioInfo, isCheckingAudio, selectedVideoUri != null)
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("今日成片", color = goldColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "$todayClips/$DAILY_CLIP_TARGET",
+                            color = Color(0xFFB5A992),
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                if (producedClips.isEmpty()) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = cardColor),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                "剪好的视频和对应字幕会显示在这里",
+                                color = Color(0xFF8D8981),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
                     items(producedClips, key = { it.videoFile.absolutePath }) { clip ->
                         ClipCard(
                             clip = clip,
@@ -662,7 +678,44 @@ fun DongHuangEditorScreen() {
                         )
                     }
                 }
+            }
 
+            Text(
+                "当前版本需要视频对应的 SRT 字幕；自动语音识别尚未加入。",
+                color = Color(0xFF8D8981),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+            )
+            operationError?.let {
+                Text(
+                    text = it,
+                    color = Color(0xFFFF8B80),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+            if (isRunning) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = goldColor,
+                    trackColor = disabledColor
+                )
+                Text(progressText, color = goldColor, fontSize = 12.sp)
+            }
+            Button(
+                onClick = ::startExport,
+                enabled = readyToStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (readyToStart) Color(0xFF228B57) else disabledColor,
+                    disabledContainerColor = disabledColor,
+                    contentColor = Color.White,
+                    disabledContentColor = Color(0xFFB5B2AC)
+                )
+            ) {
+                Text(mainButtonText, fontWeight = FontWeight.Bold)
             }
         }
     }
