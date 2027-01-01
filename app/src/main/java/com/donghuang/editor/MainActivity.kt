@@ -35,6 +35,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Surface
@@ -67,6 +68,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.donghuang.editor.ai.Cue
 import com.donghuang.editor.ai.PickedSegment
+import com.donghuang.editor.ai.OfflineSpeechRecognizer
 import com.donghuang.editor.ai.SemiAutoClipper
 import com.donghuang.editor.ai.buildSrtForSegment
 import com.donghuang.editor.ai.label
@@ -235,6 +237,50 @@ private fun StartupSplash(onFinished: () -> Unit) {
                     .background(Color.White)
             )
         }
+        if (showTranscriptEditor) {
+            AlertDialog(
+                onDismissRequest = { showTranscriptEditor = false },
+                containerColor = cardColor,
+                title = { Text("自动识别字幕", color = goldColor, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column {
+                        Text(
+                            "可修正识别错字；保留时间码，并保留“说话人A:”标签以辅助区分说话人。",
+                            color = Color(0xFFB5A992),
+                            fontSize = 12.sp
+                        )
+                        OutlinedTextField(
+                            value = transcriptDraft,
+                            onValueChange = { transcriptDraft = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(320.dp)
+                                .padding(top = 8.dp),
+                            minLines = 10
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        val editedCues = parseSubtitle(transcriptDraft)
+                        if (editedCues.isEmpty()) {
+                            operationError = "字幕内容无法解析，请保留字幕时间码格式"
+                        } else {
+                            cues = editedCues
+                            showTranscriptEditor = false
+                            operationError = null
+                        }
+                    }) {
+                        Text("保存字幕修改")
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { showTranscriptEditor = false }) {
+                        Text("取消", color = goldColor)
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -245,13 +291,13 @@ fun DongHuangEditorScreen() {
     val scope = rememberCoroutineScope()
     val clipper = remember { SemiAutoClipper(context.applicationContext) }
     val inspector = remember { AudioTrackInspector(context.applicationContext) }
+    val speechRecognizer = remember { OfflineSpeechRecognizer(context.applicationContext) }
     val library = remember { ClipLibrary(context.applicationContext) }
     val exoPlayer = remember { ExoPlayer.Builder(context).build() }
 
     var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var selectedVideoName by remember { mutableStateOf("") }
     var cues by remember { mutableStateOf<List<Cue>>(emptyList()) }
-    var subtitleName by remember { mutableStateOf("") }
     var audioInfo by remember { mutableStateOf<AudioTrackInfo?>(null) }
     var isCheckingAudio by remember { mutableStateOf(false) }
     var isRunning by remember { mutableStateOf(false) }
@@ -260,6 +306,8 @@ fun DongHuangEditorScreen() {
     var producedClips by remember { mutableStateOf(emptyList<ProducedClip>()) }
     var clipToSave by remember { mutableStateOf<ProducedClip?>(null) }
     var clipToEdit by remember { mutableStateOf<ProducedClip?>(null) }
+    var showTranscriptEditor by remember { mutableStateOf(false) }
+    var transcriptDraft by remember { mutableStateOf("") }
 
     fun refreshLibrary() {
         try {
@@ -319,6 +367,7 @@ fun DongHuangEditorScreen() {
             selectedVideoUri = uri
             selectedVideoName = queryDisplayName(context, uri) ?: "已选择视频"
             audioInfo = null
+            cues = emptyList()
             isCheckingAudio = true
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -341,49 +390,17 @@ fun DongHuangEditorScreen() {
         }
     }
 
-    val subtitlePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                operationError = "字幕访问授权无法保留"
-            }
-            scope.launch {
-                try {
-                    val content = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader(Charsets.UTF_8)
-                            ?.use { it.readText() }
-                            ?: throw IllegalStateException("无法读取字幕文件")
-                    }
-                    cues = parseSubtitle(content)
-                    subtitleName = queryDisplayName(context, uri) ?: "字幕文件"
-                    operationError = null
-                    Toast.makeText(context, "字幕解析成功，共 ${cues.size} 条", Toast.LENGTH_SHORT).show()
-                } catch (exception: Exception) {
-                    cues = emptyList()
-                    operationError = exception.message ?: "字幕解析失败"
-                }
-            }
-        }
-    }
-
     val todayClips = producedClips.count { isToday(it.createdAt) && !it.isRevision }
     val remainingToday = (DAILY_CLIP_TARGET - todayClips).coerceAtLeast(0)
     val hasValidAudio = audioInfo?.accepted == true
     val readyToStart = selectedVideoUri != null && hasValidAudio &&
-        cues.isNotEmpty() && !isCheckingAudio && !isRunning && remainingToday > 0
+        !isCheckingAudio && !isRunning && remainingToday > 0
     val mainButtonText = when {
         isRunning -> "⏳ 出片中…去流水线看进度"
         selectedVideoUri == null || isCheckingAudio || !hasValidAudio ->
             "请先选一个有声音的视频"
-        cues.isEmpty() -> "请先选择字幕文件"
         remainingToday == 0 -> "今日已完成 ${DAILY_CLIP_TARGET} 条"
+        cues.isEmpty() -> "🚀 自动识别语音并出片·今日${minOf(DAILY_CLIP_TARGET, remainingToday)}条"
         else -> "🚀 开始自动出片·今日${minOf(DAILY_CLIP_TARGET, remainingToday)}条"
     }
 
@@ -449,13 +466,43 @@ fun DongHuangEditorScreen() {
     fun startExport() {
         val sourceUri = selectedVideoUri ?: return
         val health = audioInfo?.takeIf { it.accepted } ?: return
-        if (cues.isEmpty() || isRunning || remainingToday <= 0) return
+        if (isRunning || remainingToday <= 0) return
         isRunning = true
         operationError = null
         scope.launch {
             try {
+                val recognizedCues = if (cues.isEmpty()) {
+                    if (!speechRecognizer.isModelReady()) {
+                        progressText = "首次使用，准备下载离线识别模型…"
+                        withContext(Dispatchers.IO) {
+                            speechRecognizer.downloadModels { status ->
+                                withContext(Dispatchers.Main) { progressText = status }
+                            }
+                        }
+                    }
+                    progressText = "正在本机识别视频语音…"
+                    withContext(Dispatchers.IO) {
+                        speechRecognizer.transcribe(sourceUri) { positionUs, durationUs ->
+                            val percent = if (durationUs > 0L) {
+                                (positionUs * 100 / durationUs).coerceIn(0L, 100L)
+                            } else {
+                                0L
+                            }
+                            withContext(Dispatchers.Main) {
+                                progressText = "正在本机识别语音 $percent%"
+                            }
+                        }
+                    }.also { recognized ->
+                        cues = recognized
+                    }
+                } else {
+                    cues
+                }
+                if (recognizedCues.isEmpty()) {
+                    throw IllegalStateException("没有识别到清晰语音，确认视频有声音后再试")
+                }
                 val selected = withContext(Dispatchers.Default) {
-                    pickSegments(cues, targetCount = remainingToday, talentQuota = 1)
+                    pickSegments(recognizedCues, targetCount = remainingToday, talentQuota = 1)
                 }
                 if (selected.isEmpty()) {
                     throw IllegalStateException("没有找到满足双人对话/才艺门槛的片段")
@@ -580,30 +627,24 @@ fun DongHuangEditorScreen() {
                 }
 
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Column {
                         OutlinedButton(
                             onClick = { videoPicker.launch(arrayOf("video/*")) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                             enabled = !isRunning
                         ) {
                             Text("① 选择本地视频", color = goldColor)
                         }
-                        OutlinedButton(
-                            onClick = {
-                                subtitlePicker.launch(arrayOf("application/x-subrip", "text/*", "*/*"))
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !isRunning
-                        ) {
-                            Text("② 选择对应 SRT", color = goldColor)
-                        }
+                        Text(
+                            "② 自动识别语音字幕 · ③ 分析片段并逐条导出",
+                            color = Color(0xFF8D8981),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                        )
                     }
                 }
 
-                if (selectedVideoName.isNotBlank() || subtitleName.isNotBlank()) {
+                if (selectedVideoName.isNotBlank()) {
                     item {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = cardColor),
@@ -617,12 +658,23 @@ fun DongHuangEditorScreen() {
                                         fontSize = 12.sp
                                     )
                                 }
-                                if (subtitleName.isNotBlank()) {
+                                if (cues.isNotEmpty()) {
                                     Text(
-                                        "字幕 · $subtitleName（${cues.size} 条）",
-                                        color = Color(0xFFE7E2D8),
-                                        fontSize = 12.sp
+                                        "已自动识别 ${cues.size} 条语音字幕",
+                                        color = Color(0xFF79D49A),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
                                     )
+                                    OutlinedButton(
+                                        onClick = {
+                                            transcriptDraft = cuesToSrt(cues)
+                                            showTranscriptEditor = true
+                                        },
+                                        enabled = !isRunning,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    ) {
+                                        Text("查看 / 修改识别字幕", color = goldColor)
+                                    }
                                 }
                             }
                         }
@@ -681,7 +733,7 @@ fun DongHuangEditorScreen() {
             }
 
             Text(
-                "当前版本需要视频对应的 SRT 字幕；自动语音识别尚未加入。",
+                "首次使用会下载离线中文模型；识别在本机运行，不上传视频或声音。",
                 color = Color(0xFF8D8981),
                 fontSize = 11.sp,
                 modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
@@ -969,7 +1021,28 @@ private fun parseSubtitle(rawText: String): List<Cue> {
         text = text.replace(Regex("<[^>]*>"), "").trim()
         if (text.isNotBlank()) result.add(Cue(start, end, text, label))
     }
+
     return result.sortedBy { it.startMs }
+}
+
+private fun cuesToSrt(cues: List<Cue>): String {
+    fun formatTime(milliseconds: Long): String {
+        val hours = (milliseconds / 3_600_000).toString().padStart(2, '0')
+        val minutes = ((milliseconds % 3_600_000) / 60_000).toString().padStart(2, '0')
+        val seconds = ((milliseconds % 60_000) / 1_000).toString().padStart(2, '0')
+        val millis = (milliseconds % 1_000).toString().padStart(3, '0')
+        return "$hours:$minutes:$seconds,$millis"
+    }
+
+    return cues.mapIndexed { index, cue ->
+        val speakerPrefix = cue.speakerLabel?.let { label ->
+            val speakerNumber = label.substringAfter("speaker-", "0").toIntOrNull() ?: 0
+            val speakerName = ('A'.code + speakerNumber).toChar()
+            "说话人$speakerName: "
+        }.orEmpty()
+        "${index + 1}\n${formatTime(cue.startMs)} --> ${formatTime(cue.endMs)}\n" +
+            "$speakerPrefix${cue.text}\n"
+    }.joinToString("\n")
 }
 
 private fun parseTimeToMs(value: String, regex: Regex): Long? {
