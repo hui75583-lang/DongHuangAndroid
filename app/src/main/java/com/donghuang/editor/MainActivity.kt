@@ -139,12 +139,12 @@ private fun StartupSplash(onFinished: () -> Unit) {
                 delay(650)
                 highlighted.animateTo(0f, tween(200))
             }
+            launch { glowScale.animateTo(1f, tween(400)) }
             backgroundAlpha.animateTo(1f, tween(400))
-            glowScale.animateTo(1f, tween(400))
+            launch { avatarOffset.animateTo(0f, tween(500)) }
             avatarAlpha.animateTo(1f, tween(500))
-            avatarOffset.animateTo(0f, tween(500))
+            launch { letterSpacing.animateTo(2.4f, tween(500)) }
             titleAlpha.animateTo(1f, tween(500))
-            letterSpacing.animateTo(2.4f, tween(500))
             delay(200)
             subtitleAlpha.animateTo(1f, tween(300))
             delay(100)
@@ -229,7 +229,7 @@ private fun StartupSplash(onFinished: () -> Unit) {
             )
         }
 
-        if (highlightProgress.value < 1f && titleAlpha.value > 0f) {
+        if (highlightProgress.value > 0f && highlightProgress.value < 1f && titleAlpha.value > 0f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -472,6 +472,9 @@ fun DongHuangEditorScreen() {
                 gainDb = gainDb
             )
             withContext(Dispatchers.IO) {
+                if (!videoFile.isFile || videoFile.length() == 0L) {
+                    throw IllegalStateException("视频导出完成回调后没有有效 MP4 文件")
+                }
                 subtitleFile.writeText(buildSrtForSegment(picked), Charsets.UTF_8)
                 library.saveRecord(
                     videoFile,
@@ -769,6 +772,9 @@ private fun ClipCard(
             try {
                 retriever.setDataSource(clip.videoFile.absolutePath)
                 retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } catch (exception: Exception) {
+                android.util.Log.w("DongHuangClipCard", "Could not read clip thumbnail", exception)
+                null
             } finally {
                 retriever.release()
             }
