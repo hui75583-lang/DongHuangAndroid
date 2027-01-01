@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -70,9 +75,13 @@ import com.donghuang.editor.storage.ProducedClip
 import com.donghuang.editor.util.AudioTrackInfo
 import com.donghuang.editor.util.AudioTrackInspector
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -92,10 +101,202 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                DongHuangEditorScreen()
+                AppEntry()
             }
         }
     }
+}
+
+@Composable
+private fun AppEntry() {
+    var showSplash by remember { mutableStateOf(true) }
+    if (showSplash) {
+        StartupSplash(onFinished = { showSplash = false })
+    } else {
+        DongHuangEditorScreen()
+    }
+}
+
+@Composable
+private fun StartupSplash(onFinished: () -> Unit) {
+    val backgroundAlpha = remember { Animatable(0f) }
+    val glowScale = remember { Animatable(0.82f) }
+    val avatarAlpha = remember { Animatable(0f) }
+    val avatarOffset = remember { Animatable(20f) }
+    val titleAlpha = remember { Animatable(0f) }
+    val letterSpacing = remember { Animatable(12f) }
+    val subtitleAlpha = remember { Animatable(0f) }
+    val wholeAlpha = remember { Animatable(1f) }
+    val highlightProgress = remember { Animatable(0f) }
+    val highlighted = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            launch {
+                delay(1_400)
+                highlightProgress.animateTo(1f, tween(200))
+                highlighted.animateTo(1f, tween(150))
+                delay(650)
+                highlighted.animateTo(0f, tween(200))
+            }
+            backgroundAlpha.animateTo(1f, tween(400))
+            glowScale.animateTo(1f, tween(400))
+            avatarAlpha.animateTo(1f, tween(500))
+            avatarOffset.animateTo(0f, tween(500))
+            titleAlpha.animateTo(1f, tween(500))
+            letterSpacing.animateTo(2.4f, tween(500))
+            delay(200)
+            subtitleAlpha.animateTo(1f, tween(300))
+            delay(100)
+            wholeAlpha.animateTo(0f, tween(200))
+            onFinished()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backgroundColor.copy(alpha = backgroundAlpha.value * wholeAlpha.value)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(300.dp * glowScale.value)) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        goldColor.copy(alpha = 0.30f * backgroundAlpha.value * wholeAlpha.value),
+                        goldColor.copy(alpha = 0.10f * backgroundAlpha.value * wholeAlpha.value),
+                        Color.Transparent
+                    )
+                )
+            )
+        }
+
+        Column(
+            modifier = Modifier.padding(bottom = 30.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .size(width = 210.dp, height = 150.dp)
+                    .padding(bottom = 14.dp)
+                    .graphicsLayer {
+                        alpha = avatarAlpha.value * wholeAlpha.value
+                        translationY = avatarOffset.value * density
+                    }
+            ) {
+                drawPlaceholderPair()
+            }
+
+            Row(
+                modifier = Modifier.graphicsLayer {
+                    alpha = titleAlpha.value * wholeAlpha.value
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "一",
+                    color = goldColor.copy(alpha = titleAlpha.value * wholeAlpha.value),
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = letterSpacing.value.sp
+                )
+                Text(
+                    "赴",
+                    color = Color(
+                        red = (goldColor.red + (Color.White.red - goldColor.red) * highlighted.value),
+                        green = (goldColor.green + (Color.White.green - goldColor.green) * highlighted.value),
+                        blue = (goldColor.blue + (Color.White.blue - goldColor.blue) * highlighted.value),
+                        alpha = titleAlpha.value * wholeAlpha.value
+                    ),
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = letterSpacing.value.sp
+                )
+                Text(
+                    "東黄",
+                    color = goldColor.copy(alpha = titleAlpha.value * wholeAlpha.value),
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = letterSpacing.value.sp
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                "剪辑",
+                color = goldColor.copy(alpha = subtitleAlpha.value * wholeAlpha.value),
+                fontSize = 17.sp,
+                letterSpacing = 3.sp
+            )
+        }
+
+        if (highlightProgress.value < 1f && titleAlpha.value > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 168.dp)
+                    .size(width = 52.dp, height = 2.dp)
+                    .graphicsLayer {
+                        translationX = (highlightProgress.value - 0.5f) * 70.dp.toPx()
+                        alpha = (1f - highlightProgress.value) * wholeAlpha.value
+                    }
+                    .background(Color.White)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawPlaceholderPair() {
+    val scale = size.width / 210f
+    drawCircle(
+        color = goldColor.copy(alpha = 0.18f),
+        radius = 68f * scale,
+        center = center
+    )
+    drawRoundRect(
+        color = Color(0xFF5C2745),
+        topLeft = androidx.compose.ui.geometry.Offset(46f * scale, 79f * scale),
+        size = androidx.compose.ui.geometry.Size(64f * scale, 63f * scale),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(25f * scale)
+    )
+    drawRoundRect(
+        color = Color(0xFF344E58),
+        topLeft = androidx.compose.ui.geometry.Offset(101f * scale, 75f * scale),
+        size = androidx.compose.ui.geometry.Size(65f * scale, 67f * scale),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(25f * scale)
+    )
+    drawCircle(
+        color = Color(0xFFF2C6A0),
+        radius = 25f * scale,
+        center = androidx.compose.ui.geometry.Offset(78f * scale, 56f * scale)
+    )
+    drawCircle(
+        color = Color(0xFFE9B895),
+        radius = 25f * scale,
+        center = androidx.compose.ui.geometry.Offset(133f * scale, 53f * scale)
+    )
+    drawArc(
+        color = Color(0xFF34212D),
+        startAngle = 180f,
+        sweepAngle = 180f,
+        useCenter = true,
+        topLeft = androidx.compose.ui.geometry.Offset(51f * scale, 29f * scale),
+        size = androidx.compose.ui.geometry.Size(54f * scale, 53f * scale)
+    )
+    drawArc(
+        color = Color(0xFF242B31),
+        startAngle = 180f,
+        sweepAngle = 180f,
+        useCenter = true,
+        topLeft = androidx.compose.ui.geometry.Offset(106f * scale, 26f * scale),
+        size = androidx.compose.ui.geometry.Size(54f * scale, 53f * scale)
+    )
+    drawRoundRect(
+        color = goldColor.copy(alpha = 0.9f),
+        topLeft = androidx.compose.ui.geometry.Offset(35f * scale, 16f * scale),
+        size = androidx.compose.ui.geometry.Size(140f * scale, 128f * scale),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(46f * scale),
+        style = Stroke(width = 1.5f * scale)
+    )
 }
 
 @UnstableApi
