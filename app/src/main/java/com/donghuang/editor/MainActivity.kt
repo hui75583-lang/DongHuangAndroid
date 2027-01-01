@@ -192,27 +192,20 @@ private fun StartupSplash(onFinished: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "一",
+                    "東",
                     color = goldColor.copy(alpha = titleAlpha.value * wholeAlpha.value),
                     fontSize = 38.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = letterSpacing.value.sp
                 )
                 Text(
-                    "赴",
+                    "黄",
                     color = Color(
                         red = (goldColor.red + (Color.White.red - goldColor.red) * highlighted.value),
                         green = (goldColor.green + (Color.White.green - goldColor.green) * highlighted.value),
                         blue = (goldColor.blue + (Color.White.blue - goldColor.blue) * highlighted.value),
                         alpha = titleAlpha.value * wholeAlpha.value
                     ),
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = letterSpacing.value.sp
-                )
-                Text(
-                    "東黄",
-                    color = goldColor.copy(alpha = titleAlpha.value * wholeAlpha.value),
                     fontSize = 38.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = letterSpacing.value.sp
@@ -287,7 +280,7 @@ fun DongHuangEditorScreen() {
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) { library.saveToGallery(target) }
-                    Toast.makeText(context, "已保存到系统相册/Movies/东皇剪辑", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "已保存到系统相册/Movies/東黄剪辑", Toast.LENGTH_LONG).show()
                 } catch (exception: Exception) {
                     operationError = exception.message ?: "保存到系统相册失败"
                 }
@@ -309,7 +302,7 @@ fun DongHuangEditorScreen() {
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { library.saveToGallery(clip) }
-                Toast.makeText(context, "已保存到系统相册/Movies/东皇剪辑", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "已保存到系统相册/Movies/東黄剪辑", Toast.LENGTH_LONG).show()
             } catch (exception: Exception) {
                 operationError = exception.message ?: "保存到系统相册失败"
             }
@@ -535,12 +528,12 @@ fun DongHuangEditorScreen() {
     Surface(modifier = Modifier.fillMaxSize(), color = backgroundColor) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(
-                text = "一赴東黄",
+                text = "東黄剪辑",
                 color = goldColor,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Black
             )
-            Text(text = "剪辑 · 本地自动选片", color = Color(0xFFB5A992), fontSize = 14.sp)
+            Text(text = "本地自动选片", color = Color(0xFFB5A992), fontSize = 14.sp)
 
             Spacer(modifier = Modifier.height(12.dp))
             Box(

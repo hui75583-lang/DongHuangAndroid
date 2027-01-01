@@ -1,4 +1,4 @@
-# 东皇剪辑
+# 東黄剪辑
 
 Android app for previewing a video, checking its audio track, loading an SRT subtitle file, finding keyword-matched segments, and exporting clips.
 

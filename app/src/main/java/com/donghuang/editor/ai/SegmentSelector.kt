@@ -163,7 +163,7 @@ private fun titleFor(window: ScoredWindow): String {
         SegmentChannel.WHITE_BLACK -> "反转"
     }
     val hook = window.cues.maxByOrNull { it.text.length }?.text.orEmpty()
-    return "【一赴東黄】$prefix${hook}".take(30)
+    return "【東黄剪辑】$prefix${hook}".take(30)
 }
 
 fun pickSegments(
