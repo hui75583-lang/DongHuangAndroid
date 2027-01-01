@@ -237,50 +237,6 @@ private fun StartupSplash(onFinished: () -> Unit) {
                     .background(Color.White)
             )
         }
-        if (showTranscriptEditor) {
-            AlertDialog(
-                onDismissRequest = { showTranscriptEditor = false },
-                containerColor = cardColor,
-                title = { Text("自动识别字幕", color = goldColor, fontWeight = FontWeight.Bold) },
-                text = {
-                    Column {
-                        Text(
-                            "可修正识别错字；保留时间码，并保留“说话人A:”标签以辅助区分说话人。",
-                            color = Color(0xFFB5A992),
-                            fontSize = 12.sp
-                        )
-                        OutlinedTextField(
-                            value = transcriptDraft,
-                            onValueChange = { transcriptDraft = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(320.dp)
-                                .padding(top = 8.dp),
-                            minLines = 10
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(onClick = {
-                        val editedCues = parseSubtitle(transcriptDraft)
-                        if (editedCues.isEmpty()) {
-                            operationError = "字幕内容无法解析，请保留字幕时间码格式"
-                        } else {
-                            cues = editedCues
-                            showTranscriptEditor = false
-                            operationError = null
-                        }
-                    }) {
-                        Text("保存字幕修改")
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(onClick = { showTranscriptEditor = false }) {
-                        Text("取消", color = goldColor)
-                    }
-                }
-            )
-        }
     }
 }
 
@@ -776,6 +732,50 @@ fun DongHuangEditorScreen() {
             clip = clip,
             onDismiss = { clipToEdit = null },
             onExport = { startMs, endMs -> exportEditedClip(clip, startMs, endMs) }
+        )
+    }
+    if (showTranscriptEditor) {
+        AlertDialog(
+            onDismissRequest = { showTranscriptEditor = false },
+            containerColor = cardColor,
+            title = { Text("自动识别字幕", color = goldColor, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        "可修正识别错字；保留时间码，并保留“说话人A:”标签以辅助区分说话人。",
+                        color = Color(0xFFB5A992),
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = transcriptDraft,
+                        onValueChange = { transcriptDraft = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp)
+                            .padding(top = 8.dp),
+                        minLines = 10
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val editedCues = parseSubtitle(transcriptDraft)
+                    if (editedCues.isEmpty()) {
+                        operationError = "字幕内容无法解析，请保留字幕时间码格式"
+                    } else {
+                        cues = editedCues
+                        showTranscriptEditor = false
+                        operationError = null
+                    }
+                }) {
+                    Text("保存字幕修改")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showTranscriptEditor = false }) {
+                    Text("取消", color = goldColor)
+                }
+            }
         )
     }
 }
