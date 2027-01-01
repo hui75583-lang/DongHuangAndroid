@@ -1,42 +1,98 @@
 package com.donghuang.editor
 
+import android.Manifest
 import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import com.donghuang.editor.ai.ClipSegment
+import com.donghuang.editor.ai.Cue
+import com.donghuang.editor.ai.PickedSegment
 import com.donghuang.editor.ai.SemiAutoClipper
+import com.donghuang.editor.ai.buildSrtForSegment
+import com.donghuang.editor.ai.pickSegments
+import com.donghuang.editor.storage.ClipLibrary
+import com.donghuang.editor.storage.ProducedClip
+import com.donghuang.editor.util.AudioTrackInfo
+import com.donghuang.editor.util.AudioTrackInspector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.coroutines.resume
+
+private val backgroundColor = Color(0xFF10100F)
+private val cardColor = Color(0xFF1A1917)
+private val goldColor = Color(0xFFD8B46A)
+private val darkGoldColor = Color(0xFF8F7446)
+private val disabledColor = Color(0xFF393733)
+private const val DAILY_CLIP_TARGET = 3
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme { DongHuangEditorScreen() }
+            MaterialTheme {
+                DongHuangEditorScreen()
+            }
         }
     }
 }
@@ -46,135 +102,610 @@ class MainActivity : ComponentActivity() {
 fun DongHuangEditorScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val clipper = remember { SemiAutoClipper(context) }
+    val clipper = remember { SemiAutoClipper(context.applicationContext) }
+    val inspector = remember { AudioTrackInspector(context.applicationContext) }
+    val library = remember { ClipLibrary(context.applicationContext) }
+    val player = remember { ExoPlayer.Builder(context).build() }
 
     var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
-    var srtLines by remember { mutableStateOf<List<Triple<Long, Long, String>>>(emptyList()) }
-    var isExporting by remember { mutableStateOf(false) }
-    var exportProgress by remember { mutableStateOf("") }
+    var selectedVideoName by remember { mutableStateOf("") }
+    var cues by remember { mutableStateOf<List<Cue>>(emptyList()) }
+    var subtitleName by remember { mutableStateOf("") }
+    var audioInfo by remember { mutableStateOf<AudioTrackInfo?>(null) }
+    var isCheckingAudio by remember { mutableStateOf(false) }
+    var isRunning by remember { mutableStateOf(false) }
+    var progressText by remember { mutableStateOf("") }
+    var operationError by remember { mutableStateOf<String?>(null) }
+    var producedClips by remember { mutableStateOf(emptyList<ProducedClip>()) }
+    var clipToSave by remember { mutableStateOf<ProducedClip?>(null) }
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply { playWhenReady = true }
-    }
-
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let {
-            selectedVideoUri = it
-            try {
-                context.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {}
-            exoPlayer.setMediaItem(MediaItem.fromUri(it))
-            exoPlayer.prepare()
+    fun refreshLibrary() {
+        try {
+            producedClips = library.list()
+            operationError = null
+        } catch (exception: Exception) {
+            operationError = exception.message ?: "读取成品箱失败"
         }
     }
 
-    val srtPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let {
-            scope.launch(Dispatchers.IO) {
-                val rawText = context.contentResolver.openInputStream(it)?.bufferedReader()?.use { reader -> reader.readText() }.orEmpty()
-                val lines = parseSrt(rawText)
-                withContext(Dispatchers.Main) {
-                    srtLines = lines
-                    Toast.makeText(context, "字幕解析成功，共 ${lines.size} 条", Toast.LENGTH_SHORT).show()
+    LaunchedEffect(Unit) {
+        refreshLibrary()
+    }
+
+    val galleryPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = clipToSave
+        clipToSave = null
+        if (granted && target != null) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { library.saveToGallery(target) }
+                    Toast.makeText(context, "已保存到系统相册/Movies/东皇剪辑", Toast.LENGTH_LONG).show()
+                } catch (exception: Exception) {
+                    operationError = exception.message ?: "保存到系统相册失败"
                 }
             }
+        } else if (target != null) {
+            operationError = "需要存储权限才能保存到系统相册"
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (selectedVideoUri != null) {
-                AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer } }, modifier = Modifier.fillMaxSize())
-            } else {
-                Text("请先选择视频文件")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Button(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("选视频") }
-            Button(onClick = { srtPicker.launch(arrayOf("*/*")) }) { Text("选字幕(SRT)") }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = {
-                val videoUri = selectedVideoUri
-                if (videoUri == null || srtLines.isEmpty()) {
-                    Toast.makeText(context, "请先选择视频和字幕", Toast.LENGTH_SHORT).show()
-                    return@Button
-                }
-                isExporting = true
-                scope.launch {
-                    val segments = withContext(Dispatchers.Default) { clipper.findFunnySegments(srtLines) }
-                    if (segments.isEmpty()) {
-                        isExporting = false; exportProgress = ""
-                        Toast.makeText(context, "没有找到符合关键词的片段", Toast.LENGTH_SHORT).show()
-                        return@launch
-                    }
-                    val outputDir = File(context.getExternalFilesDir(null), "DongHuang_Clips").apply { mkdirs() }
-                    var successCount = 0
-                    segments.forEachIndexed { index, segment ->
-                        exportProgress = "正在导出: ${index + 1}/${segments.size}"
-                        val safeReason = sanitizeFileNamePart(segment.reason).ifBlank { "片段" }
-                        val outFile = File(outputDir, "片段_${index + 1}_$safeReason.mp4")
-                        val ok = withContext(Dispatchers.Main) { exportSingleClipSuspend(clipper, videoUri, segment, outFile) }
-                        if (ok) successCount++
-                    }
-                    isExporting = false
-                    exportProgress = "完成 $successCount/${segments.size} 段 -> ${outputDir.absolutePath}"
-                    Toast.makeText(context, "导出结束：成功 $successCount/${segments.size} 段", Toast.LENGTH_LONG).show()
-                }
-            },
-            enabled = !isExporting,
-            modifier = Modifier.fillMaxWidth()
+    fun saveToGallery(clip: ProducedClip) {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
-            Text(if (isExporting) exportProgress.ifBlank { "正在导出..." } else "一键自动分析并切片")
+            clipToSave = clip
+            galleryPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { library.saveToGallery(clip) }
+                Toast.makeText(context, "已保存到系统相册/Movies/东皇剪辑", Toast.LENGTH_LONG).show()
+            } catch (exception: Exception) {
+                operationError = exception.message ?: "保存到系统相册失败"
+            }
         }
     }
 
-    DisposableEffect(Unit) { onDispose { exoPlayer.release() } }
+    val videoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            selectedVideoUri = uri
+            selectedVideoName = queryDisplayName(context, uri) ?: "已选择视频"
+            audioInfo = null
+            isCheckingAudio = true
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                operationError = "视频访问授权无法保留，重启应用后可能需要重新选择"
+            }
+            player.setMediaItem(MediaItem.fromUri(uri))
+            player.prepare()
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { inspector.inspect(uri) }
+                audioInfo = result
+                isCheckingAudio = false
+                if (!result.accepted) {
+                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val subtitlePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                operationError = "字幕访问授权无法保留"
+            }
+            scope.launch {
+                try {
+                    val content = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: throw IllegalStateException("无法读取字幕文件")
+                    }
+                    cues = parseSubtitle(content)
+                    subtitleName = queryDisplayName(context, uri) ?: "字幕文件"
+                    operationError = null
+                    Toast.makeText(context, "字幕解析成功，共 ${cues.size} 条", Toast.LENGTH_SHORT).show()
+                } catch (exception: Exception) {
+                    cues = emptyList()
+                    operationError = exception.message ?: "字幕解析失败"
+                }
+            }
+        }
+    }
+
+    val todayClips = producedClips.count { isToday(it.createdAt) }
+    val remainingToday = (DAILY_CLIP_TARGET - todayClips).coerceAtLeast(0)
+    val hasValidAudio = audioInfo?.accepted == true
+    val readyToStart = selectedVideoUri != null && hasValidAudio &&
+        cues.isNotEmpty() && !isCheckingAudio && !isRunning && remainingToday > 0
+    val mainButtonText = when {
+        isRunning -> "⏳ 出片中…去流水线看进度"
+        selectedVideoUri == null || isCheckingAudio || !hasValidAudio ->
+            "请先选一个有声音的视频"
+        cues.isEmpty() -> "请先选择字幕文件"
+        remainingToday == 0 -> "今日已完成 ${DAILY_CLIP_TARGET} 条"
+        else -> "🚀 开始自动出片·今日${minOf(DAILY_CLIP_TARGET, remainingToday)}条"
+    }
+
+    suspend fun exportOne(
+        sourceUri: Uri,
+        picked: PickedSegment,
+        gainDb: Float,
+        batchPrefix: String
+    ): ProducedClip {
+        val outputDirectory = withContext(Dispatchers.IO) {
+            if (!library.directory.exists() && !library.directory.mkdirs()) {
+                throw IllegalStateException("无法创建成品目录")
+            }
+            library.directory
+        }
+        val safeName = sanitizeFileNamePart(picked.title).ifBlank { "片段" }
+        val base = "${batchPrefix}_${safeName}_${picked.fingerprint.take(6)}"
+        val videoFile = File(outputDirectory, "$base.mp4")
+        val subtitleFile = File(outputDirectory, "$base.srt")
+        try {
+            exportSingleClipSuspend(
+                clipper = clipper,
+                sourceVideoUri = sourceUri,
+                segment = picked.toClipSegment(),
+                outputFile = videoFile,
+                gainDb = gainDb
+            )
+            withContext(Dispatchers.IO) {
+                subtitleFile.writeText(buildSrtForSegment(picked), Charsets.UTF_8)
+                library.saveRecord(
+                    videoFile,
+                    subtitleFile,
+                    picked.toClipSegment(),
+                    picked.durationMs,
+                    sourceUri,
+                    gainDb
+                )
+            }
+            return ProducedClip(
+                videoFile = videoFile,
+                subtitleFile = subtitleFile,
+                title = picked.title,
+                tag = picked.primaryChannel.label,
+                startMs = picked.startMs,
+                endMs = picked.endMs,
+                durationMs = picked.durationMs,
+                sourceUri = sourceUri.toString(),
+                gainDb = gainDb,
+                createdAt = System.currentTimeMillis()
+            )
+        } catch (exception: Exception) {
+            withContext(Dispatchers.IO) { library.removePartial(videoFile, subtitleFile) }
+            throw exception
+        }
+    }
+
+    fun startExport() {
+        val sourceUri = selectedVideoUri ?: return
+        val health = audioInfo?.takeIf { it.accepted } ?: return
+        if (cues.isEmpty() || isRunning || remainingToday <= 0) return
+        isRunning = true
+        operationError = null
+        scope.launch {
+            try {
+                val selected = withContext(Dispatchers.Default) {
+                    pickSegments(cues, targetCount = remainingToday, talentQuota = 1)
+                }
+                if (selected.isEmpty()) {
+                    throw IllegalStateException("没有找到满足双人对话/才艺门槛的片段")
+                }
+                val batchPrefix = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                var completed = 0
+                for ((index, segment) in selected.withIndex()) {
+                    progressText = "正在导出第 ${index + 1}/${selected.size} 条：${segment.title}"
+                    val clip = exportOne(sourceUri, segment, health.gainDb, batchPrefix)
+                    completed++
+                    producedClips = listOf(clip) + producedClips
+                    progressText = "已完成 $completed/${selected.size} 条"
+                }
+                Toast.makeText(context, "出片完成：$completed 条", Toast.LENGTH_LONG).show()
+            } catch (exception: Exception) {
+                operationError = exception.message ?: "导出失败"
+                Toast.makeText(context, operationError, Toast.LENGTH_LONG).show()
+            } finally {
+                isRunning = false
+                progressText = ""
+                refreshLibrary()
+            }
+        }
+    }
+
+    fun recut(clip: ProducedClip) {
+        if (isRunning) return
+        isRunning = true
+        operationError = null
+        scope.launch {
+            try {
+                val sourceUri = Uri.parse(clip.sourceUri)
+                val picked = PickedSegment(
+                    startMs = clip.startMs,
+                    endMs = clip.endMs,
+                    durationMs = clip.durationMs,
+                    primaryChannel = com.donghuang.editor.ai.SegmentChannel.entries
+                        .firstOrNull { it.label == clip.tag }
+                        ?: com.donghuang.editor.ai.SegmentChannel.STORY,
+                    allChannels = emptyList(),
+                    score = 0f,
+                    speakerCount = 0,
+                    hookLine = clip.title,
+                    title = clip.title,
+                    fingerprint = "${System.currentTimeMillis()}",
+                    sourceCues = emptyList()
+                )
+                progressText = "正在重剪：${clip.title}"
+                val newClip = exportOne(
+                    sourceUri,
+                    picked,
+                    clip.gainDb,
+                    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                )
+                withContext(Dispatchers.IO) {
+                    clip.subtitleFile.inputStream().use { input ->
+                        newClip.subtitleFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+                producedClips = listOf(newClip) + producedClips
+                Toast.makeText(context, "重剪完成", Toast.LENGTH_SHORT).show()
+            } catch (exception: Exception) {
+                operationError = exception.message ?: "重剪失败"
+            } finally {
+                isRunning = false
+                progressText = ""
+                refreshLibrary()
+            }
+        }
+    }
+
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = backgroundColor) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                text = "一赴東黄",
+                color = goldColor,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(text = "剪辑 · 本地自动选片", color = Color(0xFFB5A992), fontSize = 14.sp)
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .background(Color.Black, RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selectedVideoUri != null) {
+                    AndroidView(
+                        factory = { viewContext ->
+                            PlayerView(viewContext).apply {
+                                player = player
+                                useController = true
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("先选择长视频", color = Color(0xFF8D8981))
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { videoPicker.launch(arrayOf("video/*")) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("选择视频", color = goldColor)
+                }
+                OutlinedButton(
+                    onClick = { subtitlePicker.launch(arrayOf("application/x-subrip", "text/*", "*/*")) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("选择 SRT 字幕", color = goldColor)
+                }
+            }
+
+            if (selectedVideoName.isNotBlank()) {
+                Text("视频：$selectedVideoName", color = Color.LightGray, fontSize = 12.sp)
+            }
+            if (subtitleName.isNotBlank()) {
+                Text("字幕：$subtitleName（${cues.size} 条）", color = Color.LightGray, fontSize = 12.sp)
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            AudioHealthCard(audioInfo, isCheckingAudio, selectedVideoUri != null)
+            operationError?.let {
+                Text(text = it, color = Color(0xFFFF8B80), fontSize = 13.sp)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = ::startExport,
+                enabled = readyToStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (readyToStart) Color(0xFF228B57) else disabledColor,
+                    disabledContainerColor = disabledColor,
+                    contentColor = Color.White,
+                    disabledContentColor = Color(0xFFB5B2AC)
+                )
+            ) {
+                Text(mainButtonText, fontWeight = FontWeight.Bold)
+            }
+            if (isRunning) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = goldColor,
+                    trackColor = disabledColor
+                )
+                Text(progressText, color = goldColor, fontSize = 12.sp)
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("成品箱", color = goldColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("今日 $todayClips/$DAILY_CLIP_TARGET", color = Color(0xFFB5A992), fontSize = 13.sp)
+            }
+
+            if (producedClips.isEmpty()) {
+                Text(
+                    "完成的视频和同名 SRT 字幕会保存在这里",
+                    color = Color(0xFF8D8981),
+                    modifier = Modifier.padding(vertical = 14.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(producedClips, key = { it.videoFile.absolutePath }) { clip ->
+                        ClipCard(
+                            clip = clip,
+                            isBusy = isRunning,
+                            onPlay = {
+                                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(clip.videoFile)))
+                                player.prepare()
+                                player.play()
+                            },
+                            onRecut = { recut(clip) },
+                            onSave = { saveToGallery(clip) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioHealthCard(
+    audioInfo: AudioTrackInfo?,
+    isChecking: Boolean,
+    hasSelectedVideo: Boolean
+) {
+    val content = when {
+        isChecking -> "正在自动检查视频音轨与音量…"
+        !hasSelectedVideo -> "选完视频后会自动检查音轨"
+        audioInfo == null -> "音轨检查未完成"
+        else -> audioInfo.message
+    }
+    val color = when {
+        isChecking -> goldColor
+        audioInfo?.accepted == true -> Color(0xFF79D49A)
+        hasSelectedVideo -> Color(0xFFFF8B80)
+        else -> Color(0xFFB5A992)
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("音轨体检", color = goldColor, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(content, color = color, fontSize = 13.sp)
+            audioInfo?.let {
+                if (it.trackIndex >= 0) {
+                    Text(
+                        "已选音轨 ${it.trackIndex + 1} · ${it.channels} 声道 · ${it.sampleRate} Hz",
+                        color = Color(0xFFAAA69E),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipCard(
+    clip: ProducedClip,
+    isBusy: Boolean,
+    onPlay: () -> Unit,
+    onRecut: () -> Unit,
+    onSave: () -> Unit
+) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = clip.videoFile.absolutePath) {
+        value = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(clip.videoFile.absolutePath)
+                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } finally {
+                retriever.release()
+            }
+        }
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap!!.asImageBitmap(),
+                        contentDescription = "视频封面",
+                        modifier = Modifier.size(width = 92.dp, height = 66.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 92.dp, height = 66.dp)
+                            .background(Color(0xFF302B22), RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("封面", color = darkGoldColor, fontSize = 12.sp)
+                    }
+                }
+                Column(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
+                    Text(clip.tag, color = goldColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(clip.title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${formatDuration(clip.durationMs)} · ${formatDate(clip.createdAt)}",
+                        color = Color(0xFFAAA69E),
+                        fontSize = 12.sp
+                    )
+                    Text("字幕：${clip.subtitleFile.name}", color = Color(0xFF8D8981), fontSize = 10.sp)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onPlay, enabled = !isBusy, modifier = Modifier.weight(1f)) {
+                    Text("▶ 播放", color = goldColor, fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onRecut, enabled = !isBusy, modifier = Modifier.weight(1f)) {
+                    Text("♻ 重剪", color = goldColor, fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onSave, enabled = !isBusy, modifier = Modifier.weight(1f)) {
+                    Text("💾 存相册", color = goldColor, fontSize = 12.sp)
+                }
+            }
+        }
+    }
 }
 
 @UnstableApi
-private suspend fun exportSingleClipSuspend(clipper: SemiAutoClipper, sourceVideoUri: Uri, segment: ClipSegment, outputFile: File): Boolean = suspendCancellableCoroutine { cont ->
+private suspend fun exportSingleClipSuspend(
+    clipper: SemiAutoClipper,
+    sourceVideoUri: Uri,
+    segment: com.donghuang.editor.ai.ClipSegment,
+    outputFile: File,
+    gainDb: Float
+) = suspendCancellableCoroutine<Unit> { continuation ->
     clipper.exportSingleClip(
-        sourceVideoUri = sourceVideoUri, segment = segment, outputFile = outputFile,
-        onSuccess = { if (cont.isActive) cont.resume(true) },
-        onError = { if (cont.isActive) cont.resume(false) }
+        sourceVideoUri = sourceVideoUri,
+        segment = segment,
+        outputFile = outputFile,
+        gainDb = gainDb,
+        onSuccess = { if (continuation.isActive) continuation.resume(Unit) },
+        onError = { message ->
+            if (continuation.isActive) {
+                continuation.resumeWith(Result.failure(IllegalStateException(message)))
+            }
+        }
     )
 }
 
-private fun sanitizeFileNamePart(raw: String): String {
-    return raw.replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), "_").trim().take(12)
+private fun parseSubtitle(rawText: String): List<Cue> {
+    val result = mutableListOf<Cue>()
+    val normalized = rawText
+        .removePrefix("\uFEFF")
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+    val blocks = normalized.split(Regex("\\n\\s*\\n"))
+    val timestamp = Regex("""(\d+):(\d+):(\d+)[,.](\d+)""")
+    val speakerPrefix = Regex("""^([\u4e00-\u9fa5A-Za-z]{1,6})[:：]\s*""")
+
+    for (block in blocks) {
+        val lines = block.lines().map(String::trim).filter(String::isNotEmpty)
+        val timeLineIndex = lines.indexOfFirst { "-->" in it }
+        if (timeLineIndex < 0) continue
+        val times = lines[timeLineIndex].split("-->")
+        if (times.size != 2) continue
+        val start = parseTimeToMs(times[0], timestamp) ?: continue
+        val end = parseTimeToMs(times[1], timestamp) ?: continue
+        if (end <= start) continue
+
+        var text = lines.drop(timeLineIndex + 1).joinToString(" ").trim()
+        if (text.isBlank()) continue
+        val speaker = speakerPrefix.find(text)
+        val label = speaker?.groupValues?.get(1)
+        if (speaker != null) text = text.removeRange(speaker.range).trim()
+        text = text.replace(Regex("<[^>]*>"), "").trim()
+        if (text.isNotBlank()) result.add(Cue(start, end, text, label))
+    }
+    return result.sortedBy { it.startMs }
 }
 
-fun parseSrt(srtText: String): List<Triple<Long, Long, String>> {
-    val lines = mutableListOf<Triple<Long, Long, String>>()
-    val normalized = srtText.replace("\r\n", "\n").replace("\r", "\n").trim()
-    if (normalized.isEmpty()) return lines
-    val blocks = normalized.split(Regex("\\n\\s*\\n"))
-    for (block in blocks) {
-        val parts = block.lines().filter { it.isNotBlank() }
-        if (parts.size >= 2) {
-            val timeLine = if (parts[0].contains("-->")) parts[0] else parts.getOrElse(1) { "" }
-            val textStartIndex = if (parts[0].contains("-->")) 1 else 2
-            val text = parts.drop(textStartIndex).joinToString(" ").trim()
-            val times = timeLine.split("-->")
-            if (times.size == 2 && text.isNotEmpty()) {
-                val start = parseTimeToMs(times[0]); val end = parseTimeToMs(times[1])
-                if (start != null && end != null) lines.add(Triple(start, end, text))
+private fun parseTimeToMs(value: String, regex: Regex): Long? {
+    val match = regex.find(value) ?: return null
+    val hours = match.groupValues[1].toLongOrNull() ?: return null
+    val minutes = match.groupValues[2].toLongOrNull() ?: return null
+    val seconds = match.groupValues[3].toLongOrNull() ?: return null
+    val fraction = match.groupValues[4].padEnd(3, '0').take(3).toLongOrNull() ?: return null
+    return hours * 3_600_000L + minutes * 60_000L + seconds * 1_000L + fraction
+}
+
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? =
+    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                cursor.getString(cursor.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME))
+            } else {
+                null
             }
         }
-    }
-    return lines
+
+private fun sanitizeFileNamePart(raw: String): String =
+    raw.replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), "_").trim().take(32)
+
+private fun isToday(timestamp: Long): Boolean {
+    val formatter = SimpleDateFormat("yyyyMMdd", Locale.US)
+    return formatter.format(Date(timestamp)) == formatter.format(Date())
 }
 
-fun parseTimeToMs(time: String): Long? {
-    return try {
-        val parts = time.trim().replace(",", ".").split(":")
-        if (parts.size != 3) return null
-        val hours = parts[0].trim().toLong(); val minutes = parts[1].trim().toLong(); val seconds = parts[2].trim().toDouble()
-        (hours * 3_600_000L) + (minutes * 60_000L) + (seconds * 1000.0).toLong()
-    } catch (_: Exception) { null }
+private fun formatDuration(milliseconds: Long): String {
+    val seconds = (milliseconds / 1_000).coerceAtLeast(0)
+    return "%02d:%02d".format(seconds / 60, seconds % 60)
 }
+
+private fun formatDate(timestamp: Long): String =
+    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))

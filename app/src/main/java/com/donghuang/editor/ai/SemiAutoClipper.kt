@@ -2,6 +2,7 @@ package com.donghuang.editor.ai
 
 import android.content.Context
 import android.net.Uri
+import androidx.media3.common.Effects
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
@@ -9,9 +10,15 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import com.donghuang.editor.util.GainAudioProcessor
 import java.io.File
 
-data class ClipSegment(val startMs: Long, val endMs: Long, val reason: String)
+data class ClipSegment(
+    val startMs: Long,
+    val endMs: Long,
+    val reason: String,
+    val tag: String = "通用"
+)
 
 @UnstableApi
 class SemiAutoClipper(private val context: Context) {
@@ -38,6 +45,7 @@ class SemiAutoClipper(private val context: Context) {
         sourceVideoUri: Uri,
         segment: ClipSegment,
         outputFile: File,
+        gainDb: Float = 0f,
         onSuccess: (File) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -53,7 +61,14 @@ class SemiAutoClipper(private val context: Context) {
             .setClippingConfiguration(clippingConfig)
             .build()
 
-        val editedMediaItem = EditedMediaItem.Builder(mediaItem).build()
+        val effects = if (gainDb > 0f) {
+            Effects(listOf(GainAudioProcessor(gainDb)), emptyList())
+        } else {
+            Effects(emptyList(), emptyList())
+        }
+        val editedMediaItem = EditedMediaItem.Builder(mediaItem)
+            .setEffects(effects)
+            .build()
 
         val transformer = Transformer.Builder(context)
             .addListener(object : Transformer.Listener {
