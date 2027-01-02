@@ -193,18 +193,19 @@ class AppUpdater(context: Context) {
                 digest.update(buffer, 0, count)
             }
 
-            private fun compareVersions(left: String, right: String): Int {
-                val leftParts = left.split('.').map { it.toIntOrNull() ?: 0 }
-                val rightParts = right.split('.').map { it.toIntOrNull() ?: 0 }
-                for (index in 0 until maxOf(leftParts.size, rightParts.size)) {
-                    val comparison = (leftParts.getOrElse(index) { 0 })
-                        .compareTo(rightParts.getOrElse(index) { 0 })
-                    if (comparison != 0) return comparison
-                }
-                return 0
-            }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun compareVersions(left: String, right: String): Int {
+        val leftParts = left.split('.').map { it.toIntOrNull() ?: 0 }
+        val rightParts = right.split('.').map { it.toIntOrNull() ?: 0 }
+        for (index in 0 until maxOf(leftParts.size, rightParts.size)) {
+            val comparison = (leftParts.getOrElse(index) { 0 })
+                .compareTo(rightParts.getOrElse(index) { 0 })
+            if (comparison != 0) return comparison
+        }
+        return 0
     }
 
     private companion object {
