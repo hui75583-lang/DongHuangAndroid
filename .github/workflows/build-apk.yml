@@ -25,12 +25,58 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prepare app signing key
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::warning::Release APK signing secrets are not configured; the debug APK cannot provide reliable in-app updates."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/donghuang-release.jks"
+          chmod 600 "$RUNNER_TEMP/donghuang-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/donghuang-release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
       - name: Test and build debug APK
         run: ./gradlew testDebugUnitTest assembleDebug
 
-      - name: Upload APK
+      - name: Build signed release APK
+        if: steps.signing.outputs.available == 'true'
+        run: ./gradlew assembleRelease
+
+      - name: Generate APK checksum
+        if: steps.signing.outputs.available == 'true'
+        run: |
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          test -n "$VERSION_NAME" || { echo "::error::Could not determine app versionName"; exit 1; }
+          APK_NAME="DongHuangAndroid-${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/$APK_NAME"
+          cd app/build/outputs/apk/release
+          sha256sum "$APK_NAME" > "$APK_NAME.sha256"
+
+      - name: Upload signed APK
+        if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: DongHuangAndroid-debug
+          name: DongHuangAndroid-release
+          path: |
+            app/build/outputs/apk/release/DongHuangAndroid-*.apk
+            app/build/outputs/apk/release/DongHuangAndroid-*.apk.sha256
+          if-no-files-found: error
+
+      - name: Upload debug APK for testing only
+        if: steps.signing.outputs.available != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DongHuangAndroid-debug-testing-only
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
