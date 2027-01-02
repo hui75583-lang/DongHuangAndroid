@@ -83,6 +83,8 @@ import com.donghuang.editor.editor.ui.ClipEditorDialog
 import com.donghuang.editor.editor.ui.FullScreenClipPlayerDialog
 import com.donghuang.editor.storage.ClipLibrary
 import com.donghuang.editor.storage.ProducedClip
+import com.donghuang.editor.update.AppUpdate
+import com.donghuang.editor.update.AppUpdater
 import com.donghuang.editor.util.AudioTrackInfo
 import com.donghuang.editor.util.AudioTrackInspector
 import kotlinx.coroutines.Dispatchers
@@ -257,6 +259,7 @@ fun DongHuangEditorScreen() {
     val inspector = remember { AudioTrackInspector(context.applicationContext) }
     val speechRecognizer = remember { OfflineSpeechRecognizer(context.applicationContext) }
     val library = remember { ClipLibrary(context.applicationContext) }
+    val appUpdater = remember { AppUpdater(context.applicationContext) }
     val exoPlayer = remember { ExoPlayer.Builder(context).build() }
 
     var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
@@ -273,6 +276,70 @@ fun DongHuangEditorScreen() {
     var clipToPlay by remember { mutableStateOf<ProducedClip?>(null) }
     var showTranscriptEditor by remember { mutableStateOf(false) }
     var transcriptDraft by remember { mutableStateOf("") }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var updateInProgress by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf(0f) }
+    var updateMessage by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
+    var stagedUpdateApk by remember { mutableStateOf<File?>(null) }
+
+    val unknownSourcesSettings = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apk = stagedUpdateApk
+        if (appUpdater.canInstallPackages() && apk != null) {
+            context.startActivity(appUpdater.install(apk))
+        }
+    }
+
+    fun requestInstallUpdate(apk: File) {
+        stagedUpdateApk = apk
+        if (appUpdater.canInstallPackages()) {
+            context.startActivity(appUpdater.install(apk))
+        } else {
+            unknownSourcesSettings.launch(appUpdater.unknownSourcesSettingsIntent())
+        }
+    }
+
+    fun checkForAppUpdate() {
+        if (updateInProgress) return
+        updateInProgress = true
+        updateMessage = null
+        scope.launch {
+            try {
+                availableUpdate = withContext(Dispatchers.IO) {
+                    appUpdater.checkForUpdate()
+                }
+                if (availableUpdate == null) {
+                    updateMessage = "目前已是最新版本"
+                } else {
+                    showUpdateDialog = true
+                }
+            } catch (exception: Exception) {
+                updateMessage = exception.message ?: "检查更新失败，请稍后重试"
+            } finally {
+                updateInProgress = false
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(update: AppUpdate) {
+        if (updateInProgress) return
+        updateInProgress = true
+        updateProgress = 0f
+        updateMessage = null
+        scope.launch {
+            try {
+                val apk = appUpdater.download(update) { updateProgress = it }
+                showUpdateDialog = false
+                requestInstallUpdate(apk)
+            } catch (exception: Exception) {
+                updateMessage = exception.message ?: "下载更新失败，请稍后重试"
+            } finally {
+                updateInProgress = false
+            }
+        }
+    }
 
     fun refreshLibrary() {
         try {
@@ -763,6 +830,44 @@ fun DongHuangEditorScreen() {
                 fontSize = 11.sp,
                 modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    updateMessage.orEmpty(),
+                    color = if (updateMessage?.contains("失败") == true) {
+                        Color(0xFFFF8B80)
+                    } else {
+                        Color(0xFFB5A992)
+                    },
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = ::checkForAppUpdate,
+                    enabled = !updateInProgress
+                ) {
+                    Text(
+                        if (updateInProgress && availableUpdate == null) "检查中…" else "检查更新",
+                        color = goldColor
+                    )
+                }
+            }
+            if (updateInProgress && availableUpdate != null) {
+                LinearProgressIndicator(
+                    progress = { updateProgress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = goldColor,
+                    trackColor = disabledColor
+                )
+                Text(
+                    "正在下载更新 ${(updateProgress * 100).toInt()}%",
+                    color = goldColor,
+                    fontSize = 11.sp
+                )
+            }
             operationError?.let {
                 Text(
                     text = it,
@@ -860,6 +965,59 @@ fun DongHuangEditorScreen() {
             dismissButton = {
                 OutlinedButton(onClick = { showTranscriptEditor = false }) {
                     Text("取消", color = goldColor)
+                }
+            }
+        )
+    }
+    if (showUpdateDialog) {
+        val update = availableUpdate
+        AlertDialog(
+            onDismissRequest = {
+                if (!updateInProgress) showUpdateDialog = false
+            },
+            containerColor = cardColor,
+            title = { Text("发现新版本", color = goldColor, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "東黄剪辑 ${update?.versionName.orEmpty()}",
+                        color = Color(0xFFE7E2D8)
+                    )
+                    Text(
+                        "下载完成后会调用 Android 安装界面。直接覆盖更新通常会保留已下载的离线语音模型和成片。",
+                        color = Color(0xFFB5A992),
+                        fontSize = 13.sp
+                    )
+                    if (updateInProgress) {
+                        LinearProgressIndicator(
+                            progress = { updateProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = goldColor,
+                            trackColor = disabledColor
+                        )
+                        Text(
+                            "下载中 ${(updateProgress * 100).toInt()}%",
+                            color = goldColor,
+                            fontSize = 12.sp
+                        )
+                    }
+                    updateMessage?.let { Text(it, color = Color(0xFFFF8B80), fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { update?.let(::downloadAndInstallUpdate) },
+                    enabled = !updateInProgress && update != null
+                ) {
+                    Text(if (updateInProgress) "下载中…" else "下载并安装")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showUpdateDialog = false },
+                    enabled = !updateInProgress
+                ) {
+                    Text("稍后", color = goldColor)
                 }
             }
         )
